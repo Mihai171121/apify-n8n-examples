@@ -1,0 +1,213 @@
+{
+  "name": "Weekly hiring signals for your target accounts (Google Sheets)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Which of my target accounts are hiring?\n\nEvery Monday this reads your account list from Google Sheets, checks each company's own careers page and adds one row per company that posted **new jobs since last week**.\n\n**Setup (10 minutes)**\n1. Make a Google Sheet with two tabs: **Accounts** (one column named `company`: name, website or careers URL) and **Hiring signals** (columns: date, company, input, newJobs, departments, locations, titles, careersPage).\n2. Install the community node `@apify/n8n-nodes-apify` and add your Apify API key.\n3. Paste your sheet URL in both Google Sheets nodes.\n\n**Works for** companies on Greenhouse, Lever, Ashby, Workable, Recruitee, SmartRecruiters, Personio, Teamtailor, Pinpoint and BambooHR. Not Workday.\n\n**First run:** counts all open jobs as new. From the second run you see real changes.\n\n**Cost:** $1 per 1,000 new jobs + $0.10 per 1,000 companies; this node stops at $1 per run.",
+        "width": 400,
+        "height": 600,
+        "color": 4
+      },
+      "id": "d3760c14-ae75-5d5b-b298-1fd4cdd3182e",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -420,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "684aed4f-2806-5fcd-9974-299168eac9fa",
+      "name": "Every Monday at 7:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        40,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "https://docs.google.com/spreadsheets/d/PASTE_YOUR_SHEET_ID/edit"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Accounts"
+        },
+        "options": {}
+      },
+      "id": "1b9001ce-78cb-5f46-a4cb-d1da4b46ec25",
+      "name": "Read accounts",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Collects the \"company\" column (name, website or careers URL) into one list, so the Actor runs once.\nconst companies = [...new Set($input.all().map((i) => String(i.json.company ?? '').trim()).filter(Boolean))];\nif (!companies.length) throw new Error('The sheet has no values in the \"company\" column.');\nreturn [{ json: { companies: companies.slice(0, 2000) } }];"
+      },
+      "id": "f877a559-f71d-58db-927a-1d5e0c067072",
+      "name": "Make company list",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "apifyApi",
+        "resource": "Actors",
+        "operation": "Run actor and get dataset",
+        "actorSource": "store",
+        "actorId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "cjGueODzgYilnG6Y3",
+          "cachedResultUrl": "https://apify.com/scrape-flow/company-jobs-scraper"
+        },
+        "actorInputMode": "json",
+        "customBody": "={{ JSON.stringify({ companies: $json.companies, includeDescription: false, onlyNewJobs: true, monitorName: 'n8n-accounts', maxJobsPerCompany: 200 }) }}",
+        "memory": 1024,
+        "maxTotalChargeUsd": 1
+      },
+      "id": "dba15075-65cd-5879-b15a-b83f3ae32766",
+      "name": "Get new jobs",
+      "type": "@apify/n8n-nodes-apify.apify",
+      "typeVersion": 2,
+      "position": [
+        700,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// One row per company that posted new jobs since the last run.\nconst groups = new Map();\nfor (const item of $input.all()) {\n  const j = item.json;\n  if (!j.jobId) continue;\n  const key = j.companyInput || j.company;\n  if (!groups.has(key)) groups.set(key, []);\n  groups.get(key).push(j);\n}\nconst top = (values, n) => {\n  const counts = {};\n  for (const v of values.filter(Boolean)) counts[v] = (counts[v] || 0) + 1;\n  return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, n).map(([v, c]) => `${v} (${c})`).join(', ');\n};\nreturn [...groups.entries()].map(([input, jobs]) => ({ json: {\n  date: new Date().toISOString().slice(0, 10),\n  company: jobs[0].company,\n  input,\n  newJobs: jobs.length,\n  departments: top(jobs.map((j) => j.department), 5),\n  locations: top(jobs.map((j) => j.location), 5),\n  titles: jobs.slice(0, 10).map((j) => j.title).join('; '),\n  careersPage: jobs[0].boardUrl,\n} })).sort((a, b) => b.json.newJobs - a.json.newJobs);"
+      },
+      "id": "45d66061-65f7-5918-8369-3744710163a8",
+      "name": "One row per company",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        920,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "https://docs.google.com/spreadsheets/d/PASTE_YOUR_SHEET_ID/edit"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Hiring signals"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "05d45847-fdad-51dc-b89b-dd4a1b9f9063",
+      "name": "Add hiring signals",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1140,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Every Monday at 7:00": {
+      "main": [
+        [
+          {
+            "node": "Read accounts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read accounts": {
+      "main": [
+        [
+          {
+            "node": "Make company list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Make company list": {
+      "main": [
+        [
+          {
+            "node": "Get new jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get new jobs": {
+      "main": [
+        [
+          {
+            "node": "One row per company",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One row per company": {
+      "main": [
+        [
+          {
+            "node": "Add hiring signals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false
+}
